@@ -1,0 +1,26 @@
+student_id,batch_time,monthly_fee,due_day,paid_date,amount_paid,status,notes
+S01,16:00,1200,5,2026-12-06,1200,paid,UPI se aya
+S02,16:00,1200,10,2026-12-11,800,partial,baki 400 saturday ayenge
+S03,16:00,1500,5,2026-12-14,1200,partial,baki 300 kal denge
+S04,17:15,1000,10,2026-12-18,800,partial,200 chutti ke baad ayenge
+S05,17:15,1500,10,2026-12-20,1000,partial,500 inke papa denge
+S06,17:15,1200,5,,0,pending,2 din se absent hai
+S07,17:15,1200,10,2026-12-06,1000,partial,200 sunday ko ayenge UPI se
+S08,17:15,1000,5,2026-12-10,700,partial,300 agli fee mai add karenge
+S09,18:30,1200,5,2026-12-16,1000,partial,200 paytm se denge
+S10,18:30,1500,5,,0,pending,5 din se absent hai
+S11,18:30,1500,10,2026-12-21,800,partial,700 1 hafte baad denge
+S12,18:30,1200,5,2026-12-08,1200,paid,UPI se
+S13,19:45,1000,10,,0,pending,7 din se absent hai
+S14,19:45,1000,10,2026-12-11,1000,paid,Cash aye the
+S15,19:45,1200,5,2026-12-06,1200,paid,Paytm kare the
+S16,19:45,1500,10,2026-12-09,1500,paid,Aaj subha aye
+S17,19:45,1200,5,,0,pending,4 din se nahi de pa rahe
+S18,19:45,1500,10,2026-12-06,800,partial,700 chutti ke baad denge
+S19,19:45,1000,5,,0,pending,Parents out of station hai
+S20,21:00,1200,5,2026-12-07,1200,paid,Abhi dekar gaye
+S21,21:00,1200,10,2026-12-11,500,partial,700 change nahi the
+S22,21:00,1500,10,2026-12-23,1000,partial,500 salary ane per denge
+S23,21:00,1500,10,2026-12-10,1200,partial,300 Monday denge
+S24,21:00,1200,5,2026-12-04,1000,partial,200 chutti ke baad dedenge
+S25,21:00,1000,5,2026-12-06,1000,paid,Cash aagye

@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tuition Fee Follow-Up &amp; Pending Dues Tracker</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="page-shell">
+    <!-- Header & Primary Actions -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">₹</div>
+        <div>
+          <h1>Tuition Fee Follow-Up &amp; Pending Dues Tracker</h1>
+          <p class="subtitle">Shahdara, Delhi &bull; Local CSV Dashboard</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <form id="uploadForm" action="{{ url_for('upload_csv') }}" method="POST" enctype="multipart/form-data">
+          <input type="hidden" name="grace_days" id="uploadGraceInput" value="{{ dashboard.grace_days }}" />
+          <input type="hidden" name="ref_date" id="uploadDateInput" value="{{ dashboard.ref_date }}" />
+          <input type="file" name="file" id="csvFileInput" accept=".csv,text/csv" hidden />
+          <button type="button" class="btn btn-primary" id="uploadTriggerBtn">
+            <span class="btn-icon" aria-hidden="true">&#8679;</span>
+            Upload data.csv
+          </button>
+        </form>
+
+        <a
+          id="downloadCsvBtn"
+          class="btn btn-secondary"
+          href="{{ url_for('download_pending_report', grace_days=dashboard.grace_days, ref_date=dashboard.ref_date, sort=dashboard.sort_by) }}"
+        >
+          <span class="btn-icon" aria-hidden="true">&#8681;</span>
+          Pending Summary CSV
+        </a>
+
+        <a
+          id="downloadZipBtn"
+          class="btn btn-secondary"
+          href="{{ url_for('download_bundle', grace_days=dashboard.grace_days, ref_date=dashboard.ref_date, sort=dashboard.sort_by) }}"
+        >
+          <span class="btn-icon" aria-hidden="true">&#128230;</span>
+          Download Bundle (.zip)
+        </a>
+      </div>
+    </header>
+
+    <!-- Upload Feedback Notice -->
+    {% if upload_notice %}
+      <div class="notice notice-{{ upload_notice.type }}" role="status">
+        <span>{{ upload_notice.text }}</span>
+        <button type="button" class="notice-close" onclick="this.parentElement.remove()" aria-label="Dismiss message">&times;</button>
+      </div>
+    {% endif %}
+
+    <!-- Header Error Notice -->
+    <div id="headerErrorBox" class="warning-box" role="alert" {% if not dashboard.header_error %}hidden{% endif %}>
+      <div class="warning-title">&#9888; Could not read CSV</div>
+      <p id="headerErrorText">{{ dashboard.header_error or "" }}</p>
+    </div>
+
+    <!-- Skipped / Corrupt Row Warning Box -->
+    <section id="warningBox" class="warning-box" role="alert" {% if not dashboard.warnings %}hidden{% endif %}>
+      <div class="warning-title">
+        &#9888; <span id="warningCount">{{ dashboard.warnings|length }}</span> row(s) skipped due to invalid or missing data
+      </div>
+      <ul id="warningList" class="warning-list">
+        {% for w in dashboard.warnings %}
+          <li>{{ w.reason }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <!-- Live Threshold Controls -->
+    <section class="controls-card" aria-label="Overdue threshold settings">
+      <div class="control-group">
+        <div class="field">
+          <label for="graceDaysInput">Grace Period (days)</label>
+          <div class="number-stepper">
+            <button type="button" class="step-btn" id="graceMinus" aria-label="Decrease grace period">&minus;</button>
+            <input
+              type="number"
+              id="graceDaysInput"
+              min="0"
+              max="60"
+              step="1"
+              value="{{ dashboard.grace_days }}"
+            />
+            <button type="button" class="step-btn" id="gracePlus" aria-label="Increase grace period">+</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="refDateInput">Reference Date</label>
+          <input
+            type="date"
+            id="refDateInput"
+            value="{{ dashboard.ref_date }}"
+          />
+        </div>
+
+        <button type="button" class="btn-link" id="resetDefaultsBtn">Reset defaults</button>
+      </div>
+
+      <div class="meta-info">
+        <span id="metaSummary">
+          data.csv &bull; {{ dashboard.summary.total_students }} valid rows &bull; Updated {{ dashboard.last_updated }}
+        </span>
+        <span id="updatingIndicator" class="updating-pill" hidden>Updating&hellip;</span>
+      </div>
+    </section>
+
+    <!-- 5 Summary Cards -->
+    <section class="summary-grid" aria-label="Fee summary metrics">
+      <article class="metric-card">
+        <p class="metric-label">Total Students</p>
+        <p class="metric-value" id="cardTotalStudents">{{ dashboard.summary.total_students }}</p>
+        <p class="metric-sub" id="cardPaidSub">{{ dashboard.summary.paid_count }} fully paid</p>
+      </article>
+
+      <article class="metric-card">
+        <p class="metric-label">Total Expected Fees</p>
+        <p class="metric-value" id="cardExpected">{{ dashboard.summary.expected_fees_fmt }}</p>
+        <p class="metric-sub">Monthly total</p>
+      </article>
+
+      <article class="metric-card metric-positive">
+        <p class="metric-label">Total Collected</p>
+        <p class="metric-value" id="cardCollected">{{ dashboard.summary.collected_fees_fmt }}</p>
+        <p class="metric-sub" id="cardCollectionPct">
+          {% if dashboard.summary.expected_fees > 0 %}
+            {{ ((dashboard.summary.collected_fees / dashboard.summary.expected_fees) * 100)|round(0)|int }}% collected
+          {% else %}
+            0% collected
+          {% endif %}
+        </p>
+      </article>
+
+      <article class="metric-card metric-amber">
+        <p class="metric-label">Total Pending Dues</p>
+        <p class="metric-value" id="cardPending">{{ dashboard.summary.pending_dues_fmt }}</p>
+        <p class="metric-sub" id="cardPendingCount">{{ dashboard.summary.pending_count }} student(s) open</p>
+      </article>
+
+      <article class="metric-card {% if dashboard.summary.overdue_count > 0 %}metric-danger{% endif %}" id="overdueCard">
+        <p class="metric-label">Overdue Count</p>
+        <p class="metric-value" id="cardOverdue">{{ dashboard.summary.overdue_count }}</p>
+        <p class="metric-sub" id="cardOverdueSub">Past due + {{ dashboard.grace_days }}d grace</p>
+      </article>
+    </section>
+
+    <!-- Actionable Pending / Overdue Table -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>
+            Pending &amp; Overdue Follow-Up
+            <span class="count-pill" id="tableCountBadge">{{ dashboard.pending_rows|length }}</span>
+          </h2>
+          <p class="panel-desc">
+            Every student with status <code>pending</code> or <code>partial</code>, ready for WhatsApp follow-up.
+          </p>
+        </div>
+
+        <div class="table-controls">
+          <div class="segmented" role="group" aria-label="Filter pending list">
+            <button type="button" class="seg-btn active" data-filter="all">All Open</button>
+            <button type="button" class="seg-btn" data-filter="overdue">Overdue Only</button>
+          </div>
+
+          <label class="sr-only" for="sortSelect">Sort rows</label>
+          <select id="sortSelect" class="sort-select">
+            <option value="pending" {% if dashboard.sort_by == "pending" %}selected{% endif %}>Sort: Highest Pending</option>
+            <option value="overdue" {% if dashboard.sort_by == "overdue" %}selected{% endif %}>Sort: Most Overdue</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Batch Time</th>
+              <th class="num">Fee / Paid</th>
+              <th class="num">Pending</th>
+              <th>Due Date</th>
+              <th>Status</th>
+              <th>Notes</th>
+              <th class="action-col">WhatsApp Reminder</th>
+            </tr>
+          </thead>
+          <tbody id="pendingTableBody"></tbody>
+        </table>
+      </div>
+
+      <div id="emptyState" class="empty-state" hidden>
+        <p class="empty-title">Sab clear hai!</p>
+        <p class="empty-sub">No matching pending or overdue dues for this filter.</p>
+      </div>
+    </section>
+
+    <!-- Collapsible Full Student Roster -->
+    <details class="panel roster-panel">
+      <summary class="roster-summary">
+        <span>All Students Overview (<span id="allCountBadge">{{ dashboard.all_rows|length }}</span> rows)</span>
+        <span class="roster-hint">Click to view paid &amp; pending records</span>
+      </summary>
+      <div class="table-wrap">
+        <table class="data-table compact-table">
+          <thead>
+            <tr>
+              <th>Row</th>
+              <th>Student</th>
+              <th>Batch Time</th>
+              <th class="num">Monthly Fee</th>
+              <th class="num">Paid</th>
+              <th class="num">Pending</th>
+              <th>Paid Date</th>
+              <th>Status</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody id="allTableBody"></tbody>
+        </table>
+      </div>
+    </details>
+
+    <footer class="footer">
+      Expected CSV columns:
+      <code>student_id,batch_time,monthly_fee,due_day,paid_date,amount_paid,status,notes</code>
+    </footer>
+  </div>
+
+  <!-- Copy Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Initial dashboard state from Flask (single source of truth) -->
+  <script id="initialDashboardData" type="application/json">{{ dashboard | tojson }}</script>
+
+  <script>
+    (function () {
+      const DEFAULT_GRACE = 3;
+      const nowLocal = new Date();
+      const TODAY_ISO = [
+        nowLocal.getFullYear(),
+        String(nowLocal.getMonth() + 1).padStart(2, "0"),
+        String(nowLocal.getDate()).padStart(2, "0"),
+      ].join("-");
+
+      let state = JSON.parse(document.getElementById("initialDashboardData").textContent);
+      let activeFilter = "all";
+      let visiblePendingRows = [];
+      let toastTimer = null;
+
+      // Elements
+      const uploadForm = document.getElementById("uploadForm");
+      const uploadTriggerBtn = document.getElementById("uploadTriggerBtn");
+      const csvFileInput = document.getElementById("csvFileInput");
+      const uploadGraceInput = document.getElementById("uploadGraceInput");
+      const uploadDateInput = document.getElementById("uploadDateInput");
+
+      const graceDaysInput = document.getElementById("graceDaysInput");
+      const graceMinus = document.getElementById("graceMinus");
+      const gracePlus = document.getElementById("gracePlus");
+      const refDateInput = document.getElementById("refDateInput");
+      const resetDefaultsBtn = document.getElementById("resetDefaultsBtn");
+      const sortSelect = document.getElementById("sortSelect");
+      const updatingIndicator = document.getElementById("updatingIndicator");
+
+      const downloadCsvBtn = document.getElementById("downloadCsvBtn");
+      const downloadZipBtn = document.getElementById("downloadZipBtn");
+      const toastEl = document.getElementById("toast");
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function showToast(message) {
+        toastEl.textContent = message;
+        toastEl.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.hidden = true;
+        }, 3200);
+      }
+
+      function copyToClipboard(text, btn) {
+        const markCopied = () => {
+          const original = btn.dataset.label || btn.textContent;
+          btn.dataset.label = original;
+          btn.textContent = "Copied \u2713";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = original;
+            btn.classList.remove("copied");
+          }, 1800);
+          showToast("WhatsApp reminder copied: " + text);
+        };
+
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(markCopied).catch(() => fallbackCopy(text, markCopied));
+        } else {
+          fallbackCopy(text, markCopied);
+        }
+      }
+
+      function fallbackCopy(text, onSuccess) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          onSuccess();
+        } catch (_err) {
+          showToast("Could not auto-copy. Please copy manually.");
+        } finally {
+          document.body.removeChild(ta);
+        }
+      }
+
+      function updateLinksAndUrl(graceDays, refDate, sortBy) {
+        const params = new URLSearchParams({
+          grace_days: graceDays,
+          ref_date: refDate,
+          sort: sortBy,
+        });
+        downloadCsvBtn.href = "/download/pending-report?" + params.toString();
+        downloadZipBtn.href = "/download/bundle?" + params.toString();
+        uploadGraceInput.value = graceDays;
+        uploadDateInput.value = refDate;
+        history.replaceState(null, "", "/?" + params.toString());
+      }
+
+      function renderWarnings(data) {
+        const headerBox = document.getElementById("headerErrorBox");
+        const headerText = document.getElementById("headerErrorText");
+        if (data.header_error) {
+          headerText.textContent = data.header_error;
+          headerBox.hidden = false;
+        } else {
+          headerBox.hidden = true;
+        }
+
+        const warnBox = document.getElementById("warningBox");
+        const warnCount = document.getElementById("warningCount");
+        const warnList = document.getElementById("warningList");
+        if (data.warnings && data.warnings.length > 0) {
+          warnCount.textContent = data.warnings.length;
+          warnList.innerHTML = data.warnings.map((w) => `<li>${escapeHtml(w.reason)}</li>`).join("");
+          warnBox.hidden = false;
+        } else {
+          warnBox.hidden = true;
+        }
+      }
+
+      function renderSummary(data) {
+        const s = data.summary;
+        document.getElementById("cardTotalStudents").textContent = s.total_students;
+        document.getElementById("cardPaidSub").textContent = `${s.paid_count} fully paid`;
+        document.getElementById("cardExpected").textContent = s.expected_fees_fmt;
+        document.getElementById("cardCollected").textContent = s.collected_fees_fmt;
+
+        const pct = s.expected_fees > 0 ? Math.round((s.collected_fees / s.expected_fees) * 100) : 0;
+        document.getElementById("cardCollectionPct").textContent = `${pct}% collected`;
+
+        document.getElementById("cardPending").textContent = s.pending_dues_fmt;
+        document.getElementById("cardPendingCount").textContent = `${s.pending_count} student(s) open`;
+
+        document.getElementById("cardOverdue").textContent = s.overdue_count;
+        document.getElementById("cardOverdueSub").textContent = `Past due + ${data.grace_days}d grace`;
+        document.getElementById("overdueCard").classList.toggle("metric-danger", s.overdue_count > 0);
+
+        document.getElementById("metaSummary").textContent =
+          `data.csv \u2022 ${s.total_students} valid rows \u2022 Updated ${data.last_updated}`;
+      }
+
+      function statusBadgeClass(row) {
+        if (row.overdue_state === "overdue") return "badge badge-overdue";
+        if (row.overdue_state === "grace") return "badge badge-grace";
+        if (row.overdue_state === "check") return "badge badge-grace";
+        return "badge badge-upcoming";
+      }
+
+      function renderPendingTable(data) {
+        const tbody = document.getElementById("pendingTableBody");
+        const emptyState = document.getElementById("emptyState");
+
+        visiblePendingRows = data.pending_rows.filter((row) => {
+          if (activeFilter === "overdue") return row.is_overdue;
+          return true;
+        });
+
+        document.getElementById("tableCountBadge").textContent = visiblePendingRows.length;
+
+        if (visiblePendingRows.length === 0) {
+          tbody.innerHTML = "";
+          emptyState.hidden = false;
+          return;
+        }
+
+        emptyState.hidden = true;
+        tbody.innerHTML = visiblePendingRows
+          .map((row, idx) => {
+            const flagsHtml =
+              row.flags && row.flags.length
+                ? `<div class="cell-flags">${row.flags.map((f) => `<span>&#9888; ${escapeHtml(f)}</span>`).join("")}</div>`
+                : "";
+            const btnClass = row.is_overdue ? "btn-copy btn-copy-urgent" : "btn-copy";
+            const btnLabel = row.is_overdue ? "Copy WhatsApp Reminder" : "Copy Reminder";
+
+            return `
+              <tr class="${row.is_overdue ? "row-overdue" : ""}">
+                <td>
+                  <span class="student-pill">${escapeHtml(row.student_id)}</span>
+                </td>
+                <td class="muted">${escapeHtml(row.batch_time)}</td>
+                <td class="num">
+                  <div>${escapeHtml(row.monthly_fee_fmt)}</div>
+                  <div class="sub-line">
+                    ${escapeHtml(row.amount_paid_fmt)} paid &bull;
+                    <span class="mini-status mini-${escapeHtml(row.status)}">${escapeHtml(row.status)}</span>
+                  </div>
+                </td>
+                <td class="num pending-amt">${escapeHtml(row.pending_amount_fmt)}</td>
+                <td>
+                  <div>${escapeHtml(row.due_day_ordinal)}</div>
+                  <div class="sub-line">${escapeHtml(row.due_date)}</div>
+                </td>
+                <td>
+                  <span class="${statusBadgeClass(row)}">${escapeHtml(row.overdue_label)}</span>
+                </td>
+                <td class="notes-cell">
+                  ${row.notes ? escapeHtml(row.notes) : '<span class="muted">&mdash;</span>'}
+                  ${flagsHtml}
+                </td>
+                <td class="action-col">
+                  <button
+                    type="button"
+                    class="${btnClass}"
+                    data-row-idx="${idx}"
+                    title="${escapeHtml(row.whatsapp_message)}"
+                  >${btnLabel}</button>
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+      }
+
+      function renderAllRowsTable(data) {
+        const tbody = document.getElementById("allTableBody");
+        document.getElementById("allCountBadge").textContent = data.all_rows.length;
+
+        tbody.innerHTML = data.all_rows
+          .map((row) => {
+            return `
+              <tr>
+                <td class="muted">${row.row_num}</td>
+                <td><span class="student-pill">${escapeHtml(row.student_id)}</span></td>
+                <td class="muted">${escapeHtml(row.batch_time)}</td>
+                <td class="num">${escapeHtml(row.monthly_fee_fmt)}</td>
+                <td class="num">${escapeHtml(row.amount_paid_fmt)}</td>
+                <td class="num">${escapeHtml(row.pending_amount_fmt)}</td>
+                <td class="muted">${row.paid_date ? escapeHtml(row.paid_date) : "&mdash;"}</td>
+                <td><span class="mini-status mini-${escapeHtml(row.status)}">${escapeHtml(row.status)}</span></td>
+                <td class="notes-cell">${row.notes ? escapeHtml(row.notes) : '<span class="muted">&mdash;</span>'}</td>
+              </tr>
+            `;
+          })
+          .join("");
+      }
+
+      function renderAll(data) {
+        renderWarnings(data);
+        renderSummary(data);
+        renderPendingTable(data);
+        renderAllRowsTable(data);
+        updateLinksAndUrl(data.grace_days, data.ref_date, data.sort_by);
+      }
+
+      let fetchSeq = 0;
+      async function refreshDashboard() {
+        const graceDays = Math.max(0, Math.min(60, parseInt(graceDaysInput.value || "0", 10) || 0));
+        const refDate = refDateInput.value || TODAY_ISO;
+        const sortBy = sortSelect.value || "pending";
+
+        graceDaysInput.value = graceDays;
+        const seq = ++fetchSeq;
+        updatingIndicator.hidden = false;
+
+        try {
+          const params = new URLSearchParams({
+            grace_days: graceDays,
+            ref_date: refDate,
+            sort: sortBy,
+          });
+          const res = await fetch("/api/dashboard?" + params.toString());
+          if (!res.ok) throw new Error("Failed to load dashboard");
+          const data = await res.json();
+          if (seq === fetchSeq) {
+            state = data;
+            renderAll(state);
+          }
+        } catch (_err) {
+          showToast("Could not refresh dashboard. Please check the server.");
+        } finally {
+          if (seq === fetchSeq) updatingIndicator.hidden = true;
+        }
+      }
+
+      // Wire events
+      uploadTriggerBtn.addEventListener("click", () => csvFileInput.click());
+      csvFileInput.addEventListener("change", () => {
+        if (csvFileInput.files.length > 0) {
+          uploadGraceInput.value = graceDaysInput.value || DEFAULT_GRACE;
+          uploadDateInput.value = refDateInput.value || TODAY_ISO;
+          uploadForm.submit();
+        }
+      });
+
+      graceDaysInput.addEventListener("input", refreshDashboard);
+      graceMinus.addEventListener("click", () => {
+        const val = parseInt(graceDaysInput.value || "0", 10) || 0;
+        graceDaysInput.value = Math.max(0, val - 1);
+        refreshDashboard();
+      });
+      gracePlus.addEventListener("click", () => {
+        const val = parseInt(graceDaysInput.value || "0", 10) || 0;
+        graceDaysInput.value = Math.min(60, val + 1);
+        refreshDashboard();
+      });
+
+      refDateInput.addEventListener("change", refreshDashboard);
+      sortSelect.addEventListener("change", refreshDashboard);
+
+      resetDefaultsBtn.addEventListener("click", () => {
+        graceDaysInput.value = DEFAULT_GRACE;
+        refDateInput.value = TODAY_ISO;
+        sortSelect.value = "pending";
+        refreshDashboard();
+      });
+
+      document.querySelectorAll(".seg-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeFilter = btn.dataset.filter;
+          renderPendingTable(state);
+        });
+      });
+
+      document.getElementById("pendingTableBody").addEventListener("click", (event) => {
+        const btn = event.target.closest(".btn-copy");
+        if (!btn) return;
+        const idx = parseInt(btn.dataset.rowIdx, 10);
+        const row = visiblePendingRows[idx];
+        if (row && row.whatsapp_message) {
+          copyToClipboard(row.whatsapp_message, btn);
+        }
+      });
+
+      // Initial render
+      renderAll(state);
+    })();
+  </script>
+</body>
+</html>
